@@ -42,11 +42,20 @@ def fake_web(edit=None):
         S.get_json = real
 
 
+def _complete_day(path):
+    """完整的一天：不是精簡版，也沒有還在等公布的來源（pending）。"""
+    with open(path, encoding="utf-8") as f:
+        j = json.load(f)
+    return not j.get("light") and not j.get("pending")
+
+
 def latest(kind):
-    """repo 裡最新一份真實資料（data/daily 或 data/picks）；沒有就回傳 None。"""
+    """repo 裡最新一份真實資料（data/daily 或 data/picks）；沒有就回傳 None。
+    每日資料只挑完整的一天當樣本：晚上 9 點半前存的日子融資融券等還沒補齊，拿來測會誤判，
+    而測試沒過就不更新，這一天又永遠補不齊（2026/12/1 起就是這樣卡住）。"""
     files = sorted(f for f in glob.glob(os.path.join(store.DATA, kind, "*.json")))
     if kind == "daily":
-        files = [f for f in files if not json.load(open(f, encoding="utf-8")).get("light")]
+        files = [f for f in files if _complete_day(f)]
     if not files:
         return None
     with open(files[-1], encoding="utf-8") as f:

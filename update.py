@@ -151,7 +151,8 @@ def collect_days(target, need, cal, comp, problems=None):
             ex["pending"] = list(ex["pending"]) + [s for s in SBL if s not in ex["pending"]]
             ex = fetch_day(d, comp, existing=ex, problems=problems)
             store.save_daily(d, ex)
-        elif ex["pending"] and (cal.today - d).days <= 3:
+        # 待補的來源只在接近 target 的日子補抓（平常 target 就是今天）；手動指定舊日期時，也能補齊那幾天當時還沒公布的資料
+        elif ex["pending"] and (target - d).days <= 3:
             before = list(ex["pending"])
             print(f"補抓 {d} 尚未公布的資料：{', '.join(before)}", flush=True)
             ex = fetch_day(d, comp, existing=ex, problems=problems)
