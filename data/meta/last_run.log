@@ -1,6 +1,7 @@
 下載 2026-12-18 盤後資料…
   2026-12-18 沒有資料（休市或尚未公布）
 交易日： 12/17 12/16 12/15 12/14 12/11
+  連線失敗（<urlopen error [Errno 104] Connection reset by peer>），10 秒後重試：https://www.tpex.org.tw/www/zh-tw/bulletin/disposal
 2026-12-17 結果沒有變化
 國際盤勢： 美股 12/16 收盤：費半 +6.0%、那斯達克 +1.5%、S&P 500 +1.2%。；費半近 20 個交易日下跌 2.8%，跌破 50 日均線（差 8.8%）。 
 網頁：docs/index.html
