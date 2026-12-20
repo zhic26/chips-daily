@@ -2,7 +2,7 @@
 import json
 import os
 
-from . import exits, store, tcal, track
+from . import exits, kline, paper, store, tcal, track
 from .model import BENCH, Q_OPEN
 from .perf import BENCH_ETF, avg as _avg, etf_hold, hold as _hold, universe as _universe
 
@@ -157,6 +157,8 @@ def build(cfg, now):
         "latest": latest,
         "history": history(cfg),
         "backtest": cfg.get("backtest"),
+        "heat": cfg.get("heat"),
+        "paper": paper.summary(cfg),
         "macro": store.load_meta("macro"),
         "track": track.summary(track.results(cfg), cfg),
     }
@@ -176,6 +178,8 @@ def build(cfg, now):
             s = st.get((x["date"], r["code"]))
             if s:
                 r["exit"] = s
+    # K 線圖：把 data/daily 還在的日子併進 docs/k（一檔一個檔案，只留最近 300 個交易日）
+    kline.update(store.daily_dates(), store.load_daily, kdir=os.path.join(DOCS, "k"))
     with open(TEMPLATE, encoding="utf-8") as f:
         html = f.read()
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")

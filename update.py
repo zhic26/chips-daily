@@ -19,6 +19,7 @@ from chips.checks import DataError, check_picks
 from chips.bigholders import BigProvider
 from chips.daily import SBL, backfill_market, fetch_day, fetch_light, fill_etf
 from chips.net import FetchError
+from chips import paper
 
 STALE_WEEKDAYS = 8  # 超過這麼多個平日都沒抓到新資料，就當作出問題（農曆年連假最長約 7 個平日）
 
@@ -371,6 +372,15 @@ def main():
         print("國際盤勢：", "；".join(mac["read"][:2]) or "沒有資料", ("（沒抓到：" + "、".join(mac["missing"]) + "）") if mac["missing"] else "")
     except Exception as e:
         problems.append(f"國際盤勢：{e!r}")
+
+    try:  # 當沖紙上交易：結算之前的計畫、替下一個交易日做計畫。只是記錄，任何錯誤都不擋住名單
+        years = (store.load_meta("holidays", {}) or {}).get("years") or {}
+        closed = (store.load_meta("nontrading", {}) or {}).get("dates") or []
+        msg = paper.run(hist, exs, now, years, closed)
+        if msg:
+            print("紙上交易：", msg)
+    except Exception as e:
+        problems.append(f"紙上交易：{e!r}")
 
     site.build(cfg, now)
     store.prune_daily(cfg["keep_daily_days"])

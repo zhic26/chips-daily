@@ -429,8 +429,61 @@ def market_temp(d0, exs, history):
         "otc": otc,
         "futures": futures,
     }
+    out["heat"] = market_heat(H, days, exs)
     out["read"] = temp_read(out)
     return out
+
+
+# 市場溫度 0～100：站上季線的股票比例（上市、上櫃平均）40%＋加權指數對月線、季線的位置 40%＋近 5 日上漲家數比例 20%。
+# 35 以下偏冷、65 以上偏熱。2014/4～2026/10 回測：偏冷約 20% 的日子、偏熱約 34%；溫度跟之後 20 天大盤漲跌沒有穩定關係，只是描述現在。
+HEAT_W = (0.4, 0.4, 0.2)
+HEAT_CUT = (35, 65)
+HEAT_BAND = 0.03  # 指數在均線上下 3% 以內按比例給分
+
+
+def _heat_pos(close, ma):
+    """指數對一條均線的位置：線下 3% 以上 0 分、線上 3% 以上 50 分，中間按比例。"""
+    return clamp((close / ma - 1 + HEAT_BAND) / (2 * HEAT_BAND)) * 50
+
+
+def _adv_share(ex):
+    """當天有成交的上市、上櫃股票裡，上漲家數占（上漲＋下跌）的比例 %。"""
+    up = dn = 0
+    for q in ex["q"].values():
+        if q[Q_CLOSE] is None or not q[Q_VOL]:
+            continue
+        diff = q[Q_DIFF] or 0
+        up, dn = up + (diff > 0), dn + (diff < 0)
+    return up / (up + dn) * 100 if up + dn else None
+
+
+def market_heat(H, days, exs, n=20):
+    """近 n 天的市場溫度（days 新到舊，第一天是今天）。資料不夠的日子是 None。"""
+    def ix(d):
+        return ((H.market[d].get("indices") or {}).get("加權指數") or {}).get("close")
+
+    tw = [ix(d) for d in days]
+    adv = [_adv_share(exs[d]) if d in exs else None for d in days[:n + 4]]
+    rows = []
+    for i, d in enumerate(days[:n]):
+        b = [x for x in (H.breadth(d, mk) for mk in MARKETS) if x is not None]
+        w20, w60 = tw[i:i + 20], tw[i:i + 60]
+        a5 = adv[i:i + 5]
+        if not b or len(w60) < 60 or any(x is None for x in w60) or len(a5) < 5 or any(x is None for x in a5):
+            rows.append(None)
+            continue
+        ma20, ma60 = sum(w20) / 20, sum(w60) / 60
+        parts = {"breadth": sum(b) / len(b), "index": _heat_pos(tw[i], ma20) + _heat_pos(tw[i], ma60), "adv": sum(a5) / 5}
+        score = HEAT_W[0] * parts["breadth"] + HEAT_W[1] * parts["index"] + HEAT_W[2] * parts["adv"]
+        rows.append({"score": round(score, 1), "parts": {k: round(v, 1) for k, v in parts.items()},
+                     "taiex": {"close": tw[i], "ma20": round(ma20, 2), "ma60": round(ma60, 2)}})
+    now = rows[0] if rows else None
+    if not now:
+        return None
+    s = now["score"]
+    return dict(now, label="偏冷" if s < HEAT_CUT[0] else "偏熱" if s > HEAT_CUT[1] else "正常",
+                cut=list(HEAT_CUT), weights=list(HEAT_W),
+                series=[r["score"] if r else None for r in reversed(rows)])
 
 
 def temp_read(t):

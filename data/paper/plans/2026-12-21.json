@@ -1,0 +1,32 @@
+{
+ "tradeDate": "2026-12-21",
+ "approxDate": false,
+ "basedOn": "2026-12-18",
+ "createdAt": "2026-12-21T01:28+08:00",
+ "late": false,
+ "heat": 23.0,
+ "heatLabel": "偏冷",
+ "mode": "short",
+ "trade": [],
+ "watch": [
+  {
+   "code": "2352",
+   "name": "佳世達",
+   "market": "上市",
+   "side": "long",
+   "prevClose": 27.2,
+   "move": 5.63,
+   "pos": 0.81,
+   "vr": 2.2,
+   "avg": 4378,
+   "risk": 0.568,
+   "limit": 28.0,
+   "stopAtPrev": 26.6,
+   "maxLoss": 648
+  }
+ ],
+ "count": {
+  "trade": 0,
+  "watch": 1
+ }
+}

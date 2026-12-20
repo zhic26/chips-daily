@@ -79,3 +79,26 @@ class RealData(unittest.TestCase):
         self.assertEqual(len(t["otc"]["series"]), 20)
         self.assertEqual(len(t["futures"]["series"]), 20)
         self.assertTrue(t["read"])
+        x = t["heat"]
+        if x:  # 市場溫度：資料夠 80 天才有
+            self.assertTrue(0 <= x["score"] <= 100)
+            self.assertIn(x["label"], ("偏冷", "正常", "偏熱"))
+            self.assertEqual(len(x["series"]), 20)
+            self.assertEqual(x["series"][-1], x["score"])
+            p = x["parts"]
+            self.assertAlmostEqual(x["score"], 0.4 * p["breadth"] + 0.4 * p["index"] + 0.2 * p["adv"], delta=0.2)
+
+
+class Heat(unittest.TestCase):
+    def test_position(self):
+        self.assertEqual(model._heat_pos(97, 100), 0)      # 線下 3%：0 分
+        self.assertEqual(model._heat_pos(103, 100), 50)    # 線上 3%：50 分
+        self.assertAlmostEqual(model._heat_pos(100, 100), 25)
+        self.assertEqual(model._heat_pos(80, 100), 0)
+        self.assertEqual(model._heat_pos(130, 100), 50)
+
+    def test_adv_share(self):
+        ex = {"q": {"a": ["", "上市", 10, 1, 0, 0, 0, 5, 0, 0], "b": ["", "上市", 10, -1, 0, 0, 0, 5, 0, 0],
+                    "c": ["", "上櫃", 10, 1, 0, 0, 0, 5, 0, 0], "d": ["", "上櫃", 10, 0, 0, 0, 0, 5, 0, 0],
+                    "e": ["", "上市", None, 0, 0, 0, 0, 0, 0, 0]}}
+        self.assertAlmostEqual(model._adv_share(ex), 200 / 3)
