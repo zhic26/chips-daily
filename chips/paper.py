@@ -1,20 +1,16 @@
-"""當沖紙上交易（不下真單）：每天收盤後照固定規則，替下一個交易日定好買點、停損、賣點，隔天收盤後結算。
+"""當沖紙上交易（不下真單）。
 
-第 2 版規則（2026-12-21 起；12 年日 K 回測在 config.json 的 paper.backtest，之後不再調）：
-- 挑股和多空跟第 1 版一樣：
-  - 市場溫度 35 以下只做空、65 以上只做多、中間兩邊都做；不做的那一邊列成「降級觀察」。
-  - 強勢（做多）：前一天漲 5% 以上、收在當天高低區間的上 20%、量是前 20 天平均的 2 倍以上；弱勢（做空）反過來。
-  - 前 20 天平均量 2,000 張以上、股價 10～150 元；一張的停損（0.5 個 ATR）加成本超過 1,500 元的不做。
-- 照量比挑前 2 檔，開盤前掛單、不追價。價位開盤前就固定（做空全部反過來），都往不利的方向對齊升降單位：
-  - 買點＝昨收 − 0.5 ATR；停損＝買點 − 0.5 ATR；
-  - 賣點一＝買點 + 1.5 倍停損距離，賣一半，剩下的停損移到買進價；賣點二＝買點 + 2.5 倍停損距離，賣剩下的；
-  - 都沒碰到就 13:20 出場；13:20 前沒碰到買點就是沒買到；開盤就已經過了停損的不買。
-- 結算：收盤後抓當天每 5 分鐘的價格（Yahoo；收盤後才抓，報價延遲不影響）照時間走一遍。
-  同一根 5 分 K 看不出先後，所以「先低後高」「先高後低」都算，取比較差的。
-  抓不到、或跟官方日 K 對不上，就等隔天再用官方日 K 照同樣的保守算法估，並標明。
-- 一張計（賣一半是 500 股；實際做通常是兩張，損益和最多賠都是兩倍）。成本＝手續費 0.1425% 打 5 折、買賣各一次，加當沖證交稅 0.15%。
+第 3 版「連兩天急跌反彈」（2026-12-21 起；12 年日 K 回測在 config.json 的 paper.backtest，之後不再調）：
+- 每天收盤後列出隔天的觀察名單：今天跌 5% 以上、前 20 天平均量 2,000 張以上、收盤價 10 元以上的股票，
+  每檔寫好「開盤買進範圍」：比參考價（今天收盤）低 5%～9.5%（開在跌停附近的不買）。
+- 名單照「前 5 天跌最多」排（今天收盤比 5 個交易日前的收盤），只盯前 3 檔：
+  前 3 檔裡隔天開盤價落在範圍內的就用開盤價買（開盤集合競價），照排名、一天最多 2 檔；收盤價賣（收盤集合競價）。
+  （名單全看、挑開盤跌最多的 2 檔，12 年每筆 +1.34%；只盯前 3 檔 +2.96%，交易次數少一半多。）
+- 收盤鎖在跌停附近（收盤 ≤ 參考價 × 0.905）就當作賣不掉，隔天開盤賣（不再是當沖：證交稅 0.3%）。
+- 結算用官方的開盤、收盤價，所以是準的；有一檔要留到隔天時，等隔天的開盤價出來再一起結算。
+- 一張計。當沖成本＝手續費 0.1425% 打 5 折、買賣各一次，加當沖證交稅 0.15%。
 計畫在交易日 09:00 以前存下來就不再改；09:00 以後才存的標成「晚了」，照樣結算，但不算進成績。
-第 1 版（開盤價進場、停損或收盤出場）的計畫照第 1 版結算，成績分開算。
+第 1 版（開盤價進場、停損或收盤出場）、第 2 版（掛單買點、停損、賣點一二，用 5 分 K 結算）的舊計畫照各自的規則結算，成績分開算。
 """
 import datetime as dt
 import json
@@ -25,13 +21,16 @@ from . import store, tcal
 from .model import Q_CLOSE, Q_DIFF, Q_HIGH, Q_LOW, Q_MKT, Q_NAME, Q_OPEN, Q_VOL
 
 PDIR = os.path.join(store.ROOT, "data", "paper")
-VERSION = 2
-RULE = {"version": VERSION, "move": 0.05, "pos": 0.2, "vr": 2.0, "avg": 2000, "pmin": 10, "pmax": 150, "atr": 0.5, "cap": 1500,
-        "n": 2, "cold": 35, "hot": 65, "t1": 1.5, "t2": 2.5, "exit": "13:20"}
+VERSION = 3
+RULE = {"version": VERSION, "drop": -0.05, "gap": -0.05, "floor": -0.095, "stuck": -0.095, "avg": 2000, "pmin": 10, "n": 2,
+        "focus": 3, "rankDays": 5}
+RULE_V2 = {"version": 2, "move": 0.05, "pos": 0.2, "vr": 2.0, "avg": 2000, "pmin": 10, "pmax": 150, "atr": 0.5, "cap": 1500,
+           "n": 2, "cold": 35, "hot": 65, "t1": 1.5, "t2": 2.5, "exit": "13:20"}
 RULE_V1 = {"chase": 0.03, "n": 2}
 TPE = dt.timezone(dt.timedelta(hours=8))
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 FEE = 0.001425 * 0.5 * 2 + 0.0015
+FEE_HOLD = 0.001425 * 0.5 * 2 + 0.003   # 留到隔天才賣：一般證交稅 0.3%
 LOT = 1000
 
 
@@ -103,7 +102,7 @@ def features(days, exs):
 
 def candidates(feat, heat):
     """回傳 (要做的, 降級觀察)，都照量比由大到小。heat 是市場溫度。"""
-    R = RULE
+    R = RULE_V2
     longs, shorts = [], []
     for code, f in feat.items():
         if f["avg"] < R["avg"] or not R["pmin"] <= f["close"] <= R["pmax"] or f["vr"] < R["vr"]:
@@ -128,7 +127,7 @@ def candidates(feat, heat):
 
 def levels(side, prev, r):
     """固定價位 (買點, 停損, 賣點一, 賣點二)，都往不利的方向對齊升降單位。"""
-    t1, t2 = RULE["t1"], RULE["t2"]
+    t1, t2 = RULE_V2["t1"], RULE_V2["t2"]
     if side == "long":
         buy = snap(prev - r, False)
         return buy, snap(buy - r, False), snap(buy + t1 * r, True), snap(buy + t2 * r, True)
@@ -145,14 +144,15 @@ def _plan_row(x):
             "maxLoss": round((abs(buy - stop) + FEE * buy) * LOT)}
 
 
-def make_plan(d0, td, approx, days, exs, heat, now):
+def make_plan_v2(d0, td, approx, days, exs, heat, now):
+    """第 2 版的計畫（現在只留給測試和看舊資料用）。"""
     feat = features(days, exs)
     trade, watch = candidates(feat, heat["score"])
     s = heat["score"]
-    mode = "short" if s < RULE["cold"] else "long" if s > RULE["hot"] else "both"
+    mode = "short" if s < RULE_V2["cold"] else "long" if s > RULE_V2["hot"] else "both"
     open_at = dt.datetime.combine(td, dt.time(9, 0))
-    n = RULE["n"]
-    return {"rule": VERSION, "tradeDate": td.isoformat(), "approxDate": approx, "basedOn": d0.isoformat(),
+    n = RULE_V2["n"]
+    return {"rule": 2, "tradeDate": td.isoformat(), "approxDate": approx, "basedOn": d0.isoformat(),
             "createdAt": now.isoformat(timespec="minutes"), "late": now.replace(tzinfo=None) >= open_at,
             "heat": s, "heatLabel": heat.get("label"), "mode": mode,
             "trade": [_plan_row(x) for x in trade[:n]], "alt": [_plan_row(x) for x in trade[n:n + 6]],
@@ -234,7 +234,7 @@ def walk(bars, x, order):
     B, S, T1, T2 = s * x["buy"], s * x["stop"], s * x["t1"], s * x["t2"]
     ev, filled, half, done, e, gain, last = [], False, False, False, None, 0.0, None
     for i, (tm, o, h, l, c) in enumerate(bars):
-        if tm >= RULE["exit"]:
+        if tm >= RULE_V2["exit"]:
             break
         o, c = s * o, s * c
         h, l = (h, l) if s == 1 else (-l, -h)
@@ -273,7 +273,7 @@ def walk(bars, x, order):
         return {"entry": None, "gain": 0.0, "events": [], "how": W["miss"]}
     if not done:
         gain += (0.5 if half else 1.0) * (last - e)
-        ev.append([RULE["exit"], W["time"] + ("（剩下的）" if half else ""), s * last])
+        ev.append([RULE_V2["exit"], W["time"] + ("（剩下的）" if half else ""), s * last])
     names = [v[1] for v in ev]
     if W["stop"] in names:
         how = "停損"
@@ -289,8 +289,8 @@ def settle_v2(plan, ex, fetch=None, fallback=False):
     q = (ex or {}).get("q") or {}
     day = dt.date.fromisoformat(plan["tradeDate"])
     out = []
-    for x in plan["trade"][:RULE["n"]]:
-        row = {"rule": VERSION, "tradeDate": plan["tradeDate"], "code": x["code"], "name": x["name"], "side": x["side"],
+    for x in plan["trade"][:RULE_V2["n"]]:
+        row = {"rule": 2, "tradeDate": plan["tradeDate"], "code": x["code"], "name": x["name"], "side": x["side"],
                "prevClose": x["prevClose"], "buy": x["buy"], "stop": x["stop"], "t1": x["t1"], "t2": x["t2"], "risk": x["risk"],
                "late": plan.get("late", False)}
         r = q.get(x["code"])
@@ -323,6 +323,91 @@ def settle_v2(plan, ex, fetch=None, fallback=False):
     return out
 
 
+def limits(ref):
+    """開盤買進範圍 (下限, 上限)：開盤價 ≤ 上限（比參考價低 5% 以上）而且 ≥ 下限（沒有低到 9.5%）才買。"""
+    hi = snap(ref * (1 + RULE["gap"]), False)
+    edge = ref * (1 + RULE["floor"])
+    lo = snap(edge, True)
+    if lo <= edge + 1e-9:   # 剛好 −9.5% 的不算
+        lo = round(lo + tick(lo), 2)
+    return lo, hi
+
+
+def watchlist(days, exs):
+    """days 新到舊。用 days[0] 收盤後的資料挑隔天的觀察名單，照「前 5 天跌最多」排；前 3 檔標 focus（只買這幾檔）。
+    5 天前沒有收盤價的排最後、不列入前 3 檔。"""
+    d0 = days[0]
+    hist = [exs[d]["q"] for d in days[1:21]]
+    back = (exs.get(days[RULE["rankDays"]]) or {}).get("q", {}) if len(days) > RULE["rankDays"] else {}
+    out = []
+    for code, q in exs[d0]["q"].items():
+        c, diff = q[Q_CLOSE], q[Q_DIFF]
+        if None in (c, diff) or not q[Q_VOL] or c - diff <= 0 or c < RULE["pmin"]:
+            continue
+        drop = diff / (c - diff)
+        if drop > RULE["drop"]:
+            continue
+        vols = [x[code][Q_VOL] / 1000 for x in hist if code in x and x[code][Q_VOL]]
+        if len(vols) < 15 or sum(vols) / len(vols) < RULE["avg"]:
+            continue
+        lo, hi = limits(c)
+        old = (back.get(code) or [None] * 10)[Q_CLOSE]
+        r5 = round((c / old - 1) * 100, 2) if old else None
+        out.append({"code": code, "name": q[Q_NAME], "market": q[Q_MKT], "drop": round(drop * 100, 2), "r5": r5, "close": c,
+                    "avg": round(sum(vols) / len(vols)), "lo": lo, "hi": hi, "limitDown": snap(c * 0.9, True), "lot": round(c * LOT)})
+    out.sort(key=lambda x: (x["r5"] is None, x["r5"] if x["r5"] is not None else 0, -x["avg"]))
+    for i, x in enumerate(out):
+        x["rank"] = i + 1
+        x["focus"] = i < RULE["focus"] and x["r5"] is not None
+    return out
+
+
+def make_plan(d0, td, approx, days, exs, heat, now):
+    wl = watchlist(days, exs)
+    open_at = dt.datetime.combine(td, dt.time(9, 0))
+    return {"rule": VERSION, "tradeDate": td.isoformat(), "approxDate": approx, "basedOn": d0.isoformat(),
+            "createdAt": now.isoformat(timespec="minutes"), "late": now.replace(tzinfo=None) >= open_at,
+            "heat": (heat or {}).get("score"), "heatLabel": (heat or {}).get("label"), "watch": wl, "count": len(wl)}
+
+
+def settle_v3(plan, ex, later):
+    """第 3 版結算。later(code) 回傳 (日期, 價格)：交易日之後第一個有成交的開盤價；還沒有就 None。
+    回傳 (成交的單, 當天摘要)；有一檔要留到隔天、隔天的價格還沒出來就回傳 None（之後再結算）。"""
+    q = (ex or {}).get("q") or {}
+    hits, others = [], 0
+    for x in plan["watch"]:   # 名單已經照排名排好
+        r = q.get(x["code"])
+        if not r or None in (r[Q_OPEN], r[Q_CLOSE], r[Q_DIFF]) or not r[Q_VOL]:
+            continue
+        ref = r[Q_CLOSE] - r[Q_DIFF]
+        if ref <= 0:
+            continue
+        gap = r[Q_OPEN] / ref - 1
+        if RULE["floor"] < gap <= RULE["gap"]:
+            if x.get("focus"):
+                hits.append((gap, x, r, ref))
+            else:
+                others += 1
+    out = []
+    for gap, x, r, ref in hits[:RULE["n"]]:
+        o, c = r[Q_OPEN], r[Q_CLOSE]
+        row = {"rule": VERSION, "tradeDate": plan["tradeDate"], "code": x["code"], "name": x["name"], "drop": x["drop"],
+               "gap": round(gap * 100, 2), "entry": o, "close": c, "late": plan.get("late", False)}
+        if c <= ref * (1 + RULE["stuck"]):
+            nx = later(x["code"])
+            if nx is None:
+                return None
+            d1, px = nx
+            cost = FEE_HOLD
+            row.update(how="收盤鎖跌停，隔天開盤賣", stuck=True, exit=px, exitDate=d1.isoformat())
+        else:
+            cost = FEE
+            row.update(how="收盤賣", stuck=False, exit=c)
+        row.update(pnl=round((row["exit"] - o - cost * o) * LOT), pct=round((row["exit"] / o - 1 - cost) * 100, 2))
+        out.append(row)
+    return out, {"watch": len(plan["watch"]), "inRange": len(hits), "others": others, "traded": len(out)}
+
+
 def run(days, exs, now, years, closed, fetch=None):
     """days 新到舊（days[0] 是最新有收盤資料的交易日）。先結算還沒結算的計畫，再替下一個交易日做計畫（已經有就不動）。"""
     log, changed = [], False
@@ -341,7 +426,14 @@ def run(days, exs, now, years, closed, fetch=None):
                 log.append(f"{td} 休市，沒有交易")
             continue  # 資料還沒到：之後再結算
         plan = _read(os.path.join(pdir, td + ".json"))
-        if (plan.get("rule") or 1) >= 2:
+        if (plan.get("rule") or 1) >= 3:
+            got = settle_v3(plan, ex, _later(d, days, exs))
+            if got is None:
+                log.append(f"{td} 有一檔收盤鎖跌停，等隔天開盤價出來再結算")
+                continue
+            rows, day = got
+            res.setdefault("days", {})[td] = day
+        elif (plan.get("rule") or 1) == 2:
             rows = settle_v2(plan, ex, fetch, fallback=now.date() > d)
             if rows is None:
                 log.append(f"{td} 5 分 K 還抓不到，下次更新再結算")
@@ -359,38 +451,60 @@ def run(days, exs, now, years, closed, fetch=None):
     td, approx = tcal.nth_trading_day(d0, 1, years, closed)
     path = os.path.join(pdir, td.isoformat() + ".json")
     heat = ((store.load_picks(d0) or {}).get("temp") or {}).get("heat")
-    if not os.path.exists(path) and heat and len(days) >= 21:
+    if not os.path.exists(path) and len(days) >= 21:
         plan = make_plan(d0, td, approx, days, exs, heat, now)
         _write(path, plan)
-        log.append(f"{td} 計畫：溫度 {heat['score']}，掛 {len(plan['trade'])} 檔（符合 {plan['count']['trade']} 檔）" + ("（晚了，不算成績）" if plan["late"] else ""))
+        log.append(f"{td} 觀察名單 {plan['count']} 檔" + ("（晚了，不算成績）" if plan["late"] else ""))
     return "；".join(log)
 
 
+def _later(td, days, exs):
+    """交易日之後（最多看 5 個交易日）第一個有成交的開盤價。"""
+    after = sorted(d for d in days if d > td)[:5]
+
+    def f(code):
+        for d in after:
+            r = ((exs.get(d) or store.load_daily(d) or {}).get("q") or {}).get(code)
+            if r and r[Q_VOL] and (r[Q_OPEN] or r[Q_CLOSE]):
+                return d, r[Q_OPEN] or r[Q_CLOSE]
+        return None
+    return f
+
+
 def summary(cfg, keep=30):
-    """網頁用：下一份計畫、第 2 版的紙上成績（不含晚了的）、最近的交易。第 1 版的另外算筆數和合計。"""
+    """網頁用：下一份計畫、第 3 版的紙上成績（不含晚了的）、最近幾天的名單和成交、最近的交易。舊版的另外算筆數和合計。
+    名單裡一張從幾萬到幾百萬都有，用「一張」加總會被貴的股票主導，所以成績用每筆的 %，金額換算成「每筆都用 10 萬元」。"""
     pdir = _p("plans")
     plans = sorted(n[:-5] for n in os.listdir(pdir) if n.endswith(".json")) if os.path.isdir(pdir) else []
     nxt = _read(os.path.join(pdir, plans[-1] + ".json")) if plans else None
     res = _read(_p("results.json"), {"settled": [], "trades": []})
     cur = [t for t in res["trades"] if t.get("rule") == VERSION]
     done = [t for t in cur if "pnl" in t and not t.get("late")]
-    eq, tot, peak, dd, by = [], 0, 0, 0, {}
+    eq, tot, peak, dd, by = [], 0.0, 0.0, 0.0, {}
     for t in done:
-        by[t["tradeDate"]] = by.get(t["tradeDate"], 0) + t["pnl"]
+        by[t["tradeDate"]] = by.get(t["tradeDate"], 0) + t["pct"]
     for d in sorted(by):
         tot += by[d]
         peak = max(peak, tot)
         dd = min(dd, tot - peak)
-        eq.append([d, tot])
-    wins = [t for t in done if t["pnl"] > 0]
-    orders = [t for t in cur if not t.get("late") and t.get("how") != "沒有成交"]
-    since = min((t["tradeDate"] for t in cur), default=None)
-    old = [t for t in res["trades"] if t.get("rule") != VERSION and "pnl" in t and not t.get("late")]
-    stats = {"n": len(done), "days": len(by), "pnl": tot, "win": round(len(wins) / len(done) * 100, 1) if done else None,
-             "avg": round(tot / len(done)) if done else None, "maxdd": dd, "since": since,
-             "orders": len(orders), "fill": round(len(done) / len(orders) * 100) if orders else None,
-             "daily": sum(1 for t in done if t.get("src") == "日K"),
-             "late": sum(1 for t in cur if t.get("late") and "pnl" in t),
-             "v1": {"n": len(old), "pnl": sum(t["pnl"] for t in old)} if old else None}
-    return {"rule": RULE, "fee": FEE, "next": nxt, "stats": stats, "equity": eq,
-            "recent": res["trades"][-keep:][::-1], "backtest": (cfg.get("paper") or {}).get("backtest")}
+        eq.append([d, round(tot, 2)])
+    wins = [t for t in done if t["pct"] > 0]
+    days = res.get("days") or {}
+    since = min(days, default=None)
+    waiting = [p for p in plans if p not in res["settled"] and (_read(os.path.join(pdir, p + ".json")) or {}).get("rule") == VERSION
+               and p < (nxt or {}).get("tradeDate", "")]
+    old = {}
+    for t in res["trades"]:
+        v = t.get("rule") or 1
+        if v != VERSION and "pnl" in t and not t.get("late"):
+            o = old.setdefault(str(v), {"n": 0, "pnl": 0})
+            o["n"] += 1
+            o["pnl"] += t["pnl"]
+    stats = {"n": len(done), "days": len(by), "sumPct": round(tot, 2), "per100k": round(tot * 1000), "win": round(len(wins) / len(done) * 100, 1) if done else None,
+             "avgPct": round(tot / len(done), 2) if done else None, "maxddPct": round(dd, 2), "since": since,
+             "stuck": sum(1 for t in done if t.get("stuck")),
+             "watchDays": len(days), "tradeDays": sum(1 for v in days.values() if v["traded"]),
+             "late": sum(1 for t in cur if t.get("late") and "pnl" in t), "old": old or None}
+    recent_days = [[d, days[d]] for d in sorted(days)[-8:]][::-1]
+    return {"rule": RULE, "fee": FEE, "feeHold": FEE_HOLD, "next": nxt, "stats": stats, "equity": eq, "days": recent_days,
+            "waiting": waiting, "recent": res["trades"][-keep:][::-1], "backtest": (cfg.get("paper") or {}).get("backtest")}

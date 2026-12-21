@@ -1,5 +1,5 @@
-"""當沖紙上交易：挑股條件、溫度決定做多或做空、固定的買點停損賣點、5 分 K 照時間結算（看不出先後取保守）、
-抓不到 5 分 K 先等、隔天改用日 K、第 1 版的舊計畫照舊結算、計畫不改、晚了不算成績。"""
+"""當沖紙上交易。第 3 版（連兩天急跌反彈）：觀察名單、開盤買進範圍、一天最多 2 檔跌最多的先、收盤鎖跌停隔天開盤賣、
+等隔天價格再結算、計畫不改、晚了不算成績。舊版：第 2 版的固定價位和 5 分 K 結算、第 1 版的開盤進場，舊計畫照舊結算。"""
 import datetime as dt
 import io
 import json
@@ -146,7 +146,43 @@ class Paper(unittest.TestCase):
         self.assertEqual([r["how"] for r in rows], ["開盤超過追價上限，沒做", "停損", "收盤出場"])
         self.assertEqual(rows[1]["pnl"], round((-1.0 - paper.FEE * 39.5) * 1000))
 
-    def test_run_plan_fixed_defer_and_late(self):
+    def test_limits_and_watchlist(self):
+        self.assertEqual(paper.limits(32.6), (29.55, 30.95))   # 低 5%～9.5%，往不利的方向對齊升降單位
+        self.assertEqual(paper.limits(100), (90.6, 95.0))      # 剛好 −9.5% 的不算
+        days, exs = make_days()
+        wl = paper.watchlist(days, exs)                        # 只有 B 今天跌 5% 以上、量夠、10 元以上
+        self.assertEqual([x["code"] for x in wl], ["B"])
+        self.assertEqual((wl[0]["lo"], wl[0]["hi"], wl[0]["lot"], wl[0]["r5"], wl[0]["focus"]), (36.25, 38.0, 40000, -5.88, True))
+        exs[days[0]]["q"]["F"] = q("太便宜", 9.0, -1.0, 9.9, 9.9, 9.0, 9000)
+        self.assertNotIn("F", [x["code"] for x in paper.watchlist(days, exs)])
+        # 照前 5 天跌最多排：G 5 天前 40 元、今天 30 元（−25%），排在 B（−5.9%）前面；前 3 檔才標 focus
+        for k, d in enumerate(days):
+            exs[d]["q"]["G"] = q("急跌", 30, -2, 32, 32, 30, 9000) if k == 0 else q("急跌", 40, 0, 40, 40.5, 39.5, 3000)
+        for c in "HIJ":   # 再多幾檔，第 4 檔以後不標 focus
+            for k, d in enumerate(days):
+                exs[d]["q"][c] = q(c, 20, -1.1, 21, 21, 20, 9000) if k == 0 else q(c, 21.5, 0, 21.5, 22, 21, 3000)
+        wl = paper.watchlist(days, exs)
+        self.assertEqual(wl[0]["code"], "G")
+        self.assertEqual([x["rank"] for x in wl], list(range(1, len(wl) + 1)))
+        self.assertEqual(sum(x["focus"] for x in wl), 3)
+
+    def test_settle_v3(self):
+        plan = {"rule": 3, "tradeDate": "2026-12-21", "late": False, "watch": [   # 已照排名排好，前 3 檔 focus
+            {"code": c, "name": c, "drop": -6.0, "focus": c in "ABC"} for c in "ABCD"]}
+        ex = {"q": {"A": q("A", 47.5, -2.5, 47.0, 48, 46.5, 5000),     # 參考價 50，開 −6%：買，收盤賣
+                    "B": q("B", 45.2, -4.8, 45.1, 45.5, 45.0, 5000),   # 開 −9.8%：跌停附近，不買
+                    "C": q("C", 45.25, -4.75, 46.5, 46.8, 45.25, 5000),  # 開 −7%：買，收盤鎖跌停
+                    "D": q("D", 47.0, -3.0, 46.0, 47.2, 45.8, 5000)}}  # 開 −8% 在範圍內，但不是前 3 檔：不買
+        rows, day = paper.settle_v3(plan, ex, lambda code: (dt.date(2026, 12, 22), 44.0))
+        self.assertEqual([r["code"] for r in rows], ["A", "C"])   # 照排名，不是照開盤跌幅
+        self.assertEqual(day, {"watch": 4, "inRange": 2, "others": 1, "traded": 2})
+        a, c = rows
+        self.assertEqual((a["how"], a["exit"], a["pnl"]), ("收盤賣", 47.5, round((0.5 - paper.FEE * 47.0) * 1000)))
+        self.assertEqual((c["how"], c["exit"], c["exitDate"]), ("收盤鎖跌停，隔天開盤賣", 44.0, "2026-12-22"))
+        self.assertEqual(c["pnl"], round((-2.5 - paper.FEE_HOLD * 46.5) * 1000))
+        self.assertIsNone(paper.settle_v3(plan, ex, lambda code: None))   # 隔天的價格還沒出來：先不結算
+
+    def test_run_v3_fixed_wait_and_late(self):
         days, exs = make_days()
         real = store.load_picks
         store.load_picks = lambda d: {"temp": {"heat": {"score": 20.0, "label": "偏冷"}}}
@@ -155,35 +191,31 @@ class Paper(unittest.TestCase):
             paper.run(days, exs, dt.datetime(2026, 12, 19, 2, 21), years, [])
             path = os.path.join(self.dir, "plans", "2026-12-21.json")
             plan = load(path)
-            self.assertFalse(plan["late"])
-            self.assertEqual((plan["rule"], plan["mode"]), (2, "short"))
-            self.assertEqual([x["code"] for x in plan["trade"]], ["B"])
-            b = plan["trade"][0]
-            self.assertEqual((b["buy"], b["stop"]), paper.levels("short", 40, b["risk"])[:2])
-            # 再跑一次（溫度變了）：計畫不改
-            store.load_picks = lambda d: {"temp": {"heat": {"score": 80.0, "label": "偏熱"}}}
-            paper.run(days, exs, dt.datetime(2026, 12, 19, 7, 50), years, [])
+            self.assertEqual((plan["rule"], plan["late"], [x["code"] for x in plan["watch"]]), (3, False, ["B"]))
+            paper.run(days, exs, dt.datetime(2026, 12, 19, 7, 50), years, [])   # 再跑一次：計畫不改
             self.assertEqual(load(path), plan)
-            d1 = dt.date(2026, 12, 21)
-            hi = b["buy"] + 0.1
-            exs[d1] = {"q": {"B": q("弱勢", 39, -1, 40.2, hi, 38.5, 6000)}}
-
-            def broken(*a):
-                raise OSError("Yahoo 擋了")
-            msg = paper.run([d1] + days, exs, dt.datetime(2026, 12, 21, 21, 50), years, [], fetch=broken)
-            self.assertIn("還抓不到", msg)   # 當天抓不到：等下一次
+            d1, d2 = dt.date(2026, 12, 21), dt.date(2026, 12, 22)
+            exs[d1] = {"q": {"B": q("弱勢", 36.1, -3.9, 37.0, 37.3, 36.1, 9000)}}   # 開 −7.5% 買，收盤鎖跌停
+            msg = paper.run([d1] + days, exs, dt.datetime(2026, 12, 21, 21, 50), years, [])
+            self.assertIn("等隔天開盤價", msg)
             self.assertFalse(os.path.exists(os.path.join(self.dir, "results.json")))
-            msg = paper.run([d1] + days, exs, dt.datetime(2026, 12, 22, 6, 40), years, [], fetch=broken)
-            self.assertIn("2026-12-21 結算 1 筆（用日 K 估）", msg)
+            exs[d2] = {"q": {"B": q("弱勢", 37.5, 1.4, 35.0, 37.6, 34.9, 9000)}}    # 隔天開 35 賣掉
+            msg = paper.run([d2, d1] + days, exs, dt.datetime(2026, 12, 22, 21, 50), years, [])
+            self.assertIn("2026-12-21 結算 1 筆", msg)
+            self.assertIn("2026-12-22 結算 0 筆", msg)   # 12/22 開 −3%：不在範圍內
             s = paper.summary({})
-            self.assertEqual((s["stats"]["n"], s["stats"]["daily"], s["stats"]["orders"]), (1, 1, 1))
-            self.assertEqual(s["recent"][0]["src"], "日K")
-            # 09:00 以後才做的計畫：標成晚了，不算成績
-            late = paper.make_plan(d1, dt.date(2026, 12, 22), False, [d1] + days, exs, {"score": 50}, dt.datetime(2026, 12, 22, 9, 28))
+            self.assertEqual((s["stats"]["n"], s["stats"]["stuck"], s["stats"]["watchDays"], s["stats"]["tradeDays"]), (1, 1, 2, 1))
+            self.assertEqual(s["recent"][0]["pnl"], round((-2.0 - paper.FEE_HOLD * 37.0) * 1000))
+            self.assertEqual(s["days"][0], ["2026-12-22", {"watch": 1, "inRange": 0, "others": 0, "traded": 0}])
+            late = paper.make_plan(d2, dt.date(2026, 12, 23), False, [d2, d1] + days, exs, None, dt.datetime(2026, 12, 23, 9, 5))
             self.assertTrue(late["late"])
-            self.assertLessEqual(len(late["trade"]), 2)
         finally:
             store.load_picks = real
+
+    def test_v2_plan_still_builds(self):
+        days, exs = make_days()
+        plan = paper.make_plan_v2(days[0], dt.date(2026, 12, 21), False, days, exs, {"score": 20.0, "label": "偏冷"}, dt.datetime(2026, 12, 19, 2, 21))
+        self.assertEqual((plan["rule"], plan["mode"], [x["code"] for x in plan["trade"]]), (2, "short", ["B"]))
 
     def test_fetch_5m_parse(self):
         t0 = int(dt.datetime(2026, 12, 21, 9, 0, tzinfo=paper.TPE).timestamp())
