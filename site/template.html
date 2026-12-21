@@ -291,6 +291,11 @@ section.block{padding:56px 0 6px}
 .pp-tiles b small{font-size:.6em;color:var(--ink-3);margin-left:3px}
 @media (min-width:700px){.pp-tiles{grid-template-columns:repeat(5,minmax(0,1fr))}}
 .pp-table{margin-top:10px;font-size:13.5px}
+.pp-steps{font-size:12.5px;line-height:1.45}
+.pp-table th:nth-child(2),.pp-table th:nth-child(3),.pp-table td:nth-child(2),.pp-table td.pp-steps{text-align:left}
+.pp-bt-table{margin:8px 0 4px;font-size:13.5px}
+.pp-tools{gap:8px}
+.pp-tools a.kbtn{text-decoration:none}
 .pp-bt p{margin:6px 0 0}
 
 /* ---------- K 線圖 ---------- */
@@ -723,7 +728,7 @@ footer a{color:var(--ink-2)}
 
     <section class="block" id="paper" aria-labelledby="paper-h">
       <h2 id="paper-h">當沖紙上交易</h2>
-      <p class="lead">照一套固定規則，每天收盤後挑下一個交易日最多 2 筆當沖，隔天收盤後自動結算。不下真單，先用假錢看這套規則實際會不會賺。</p>
+      <p class="lead">照一套固定規則，每天收盤後替下一個交易日定好買點、停損、賣點，最多掛 2 檔；隔天收盤後用每 5 分鐘的實際價格自動結算。不下真單，先用假錢看這套規則實際會不會賺。</p>
       <div id="paper-body"></div>
     </section>
 
@@ -1191,50 +1196,69 @@ footer a{color:var(--ink-2)}
   }
 
   // ---------- 當沖紙上交易 ----------
-  // 規則和回測寫在 chips/paper.py、config.json 的 paper.backtest。計畫在開盤前存下就不改，隔天收盤後用當天的開高低收結算
+  // 規則和回測寫在 chips/paper.py、config.json 的 paper.backtest。計畫在開盤前存下就不改，收盤後用當天的 5 分 K 結算
   function paperReason(x) {
     var m = x.move, s = x.side === "long";
     return "前一天" + (m >= 0 ? "漲 " : "跌 ") + fmt(Math.abs(m), 1) + "%、收在" + (s ? "高點" : "低點") + "附近、量是前 20 天平均的 " + fmt(x.vr, 1) + " 倍";
   }
+  function misUrl(x) {
+    var mk = x.market === "上櫃" ? "otc" : "tse";
+    return "https://mis.twse.com.tw/stock/detail-item?id=" + mk + "_" + x.code + ".tw&ex=" + mk;
+  }
   function paperRow(x, i) {
-    var long = x.side === "long", tk = x.prevClose < 50 ? 2 : 1;
+    var long = x.side === "long", gap = Math.abs(x.buy - x.prevClose);
+    var W = long ? { in: "買點（掛單買進）", stop: "停損：全部賣出", p1: "賣點一：賣一半", p2: "賣點二：賣剩下的", be: "剩下的停損移到買進價" }
+                 : { in: "賣出點（掛單先賣）", stop: "停損：全部買回", p1: "買回點一：回補一半", p2: "買回點二：回補剩下的", be: "剩下的停損移到賣出價" };
     return h("li", { class: "pp-row" },
       h("div", { class: "pp-who" }, h("span", { class: "rank" }, String(i + 1)), h("b", null, x.name), h("span", { class: "code" }, x.code),
         h("span", { class: "pp-side " + (long ? "long" : "short") }, long ? "做多" : "做空")),
       h("p", { class: "pp-why" }, paperReason(x)),
       h("div", { class: "pp-grid" },
-        h("div", null, h("span", null, "昨收"), h("b", null, price(x.prevClose))),
-        h("div", null, h("span", null, "開盤條件"), h("b", null, (long ? "≤ " : "≥ ") + price(x.limit)), h("small", null, long ? "開太高就不買" : "開太低就不空")),
-        h("div", null, h("span", null, "停損"), h("b", null, "進場價 " + (long ? "− " : "＋ ") + fmt(x.risk, tk)), h("small", null, "用昨收估約 " + price(x.stopAtPrev))),
-        h("div", null, h("span", null, "一張最多賠"), h("b", null, "約 " + fmt(x.maxLoss) + " 元"), h("small", null, "含手續費和稅"))),
-      h("div", { class: "pp-tools" }, kBtn({ code: x.code, name: x.name, market: x.market,
-        lines: [{ y: x.limit, label: "開盤條件", color: "var(--accent)" }, { y: x.stopAtPrev, label: "停損約", color: long ? "var(--down)" : "var(--up)" }],
-        note: "虛線是紙上交易計畫的開盤條件和停損（停損用昨收估，實際是進場價" + (long ? "減" : "加") + " " + fmt(x.risk, tk) + "）。" })));
+        h("div", { class: "pp-in" }, h("span", null, W.in), h("b", null, price(x.buy)), h("small", null, "昨收 " + price(x.prevClose) + (long ? " 往下 " : " 往上 ") + fmt(gap, gap < 1 ? 2 : 1))),
+        h("div", null, h("span", null, W.stop), h("b", { class: long ? "down" : "up" }, price(x.stop)), h("small", null, "一張最多賠約 " + fmt(x.maxLoss) + " 元")),
+        h("div", null, h("span", null, W.p1), h("b", { class: long ? "up" : "down" }, price(x.t1)), h("small", null, W.be)),
+        h("div", null, h("span", null, W.p2), h("b", { class: long ? "up" : "down" }, price(x.t2)), h("small", null, "都沒碰到就 13:20 出場"))),
+      h("div", { class: "pp-tools" },
+        h("a", { class: "kbtn", href: misUrl(x), target: "_blank", rel: "noopener" }, "證交所即時報價"),
+        kBtn({ code: x.code, name: x.name, market: x.market,
+          lines: [{ y: x.buy, label: long ? "買點" : "賣出點", color: "var(--accent)" }, { y: x.stop, label: "停損", color: long ? "var(--down)" : "var(--up)" },
+                  { y: x.t1, label: long ? "賣點一" : "買回點一", color: long ? "var(--up)" : "var(--down)" }, { y: x.t2, label: long ? "賣點二" : "買回點二", color: long ? "var(--up)" : "var(--down)" }],
+          note: "虛線是紙上交易計畫的價位，開盤前就固定。" })));
+  }
+  function paperSteps(t) {
+    if (t.entry == null || !t.events) return t.how;
+    var daily = t.src === "日K";   // 日 K 估的沒有時間，不顯示
+    return t.events.map(function (e) { return (daily ? "" : e[0] + " ") + e[1] + " " + price(e[2]); }).join(" → ");
   }
   function renderPaper() {
     var body = document.getElementById("paper-body"), X = D.paper;
     if (!body) return;
     if (!X) { body.appendChild(h("p", { class: "empty-state panel" }, "紙上交易還沒開始，下次收盤後更新就會出現第一份計畫。")); return; }
-    var N = X.next, S = X.stats || {}, B = X.backtest, R = X.rule || {};
+    var N = X.next, S = X.stats || {}, B = X.backtest;
     var plan = h("div", { class: "panel pp-plan" });
     if (N) {
       var mode = N.mode === "short" ? "只做空，多單降級觀察" : N.mode === "long" ? "只做多，空單降級觀察" : "多空都做";
+      var v2 = (N.rule || 1) >= 2;
       plan.appendChild(h("div", { class: "pp-head" }, h("h3", null, (N.approxDate ? "約 " : "") + mdw(N.tradeDate) + "的計畫"),
         h("p", null, "市場溫度 " + fmt(N.heat, 0) + "（" + (N.heatLabel || "") + "）：" + mode + "。用 " + md(N.basedOn) + " 收盤後的資料，" + N.createdAt.slice(5, 16).replace("T", " ").replace("-", "/") + " 產生" +
           (N.late ? "，開盤後才產生，這天不算成績。" : "，開盤前就固定，不會再改。"))));
-      if (N.trade.length) {
-        plan.appendChild(h("ol", { class: "pp-list" }, N.trade.slice(0, 4).map(paperRow)));
-        plan.appendChild(h("p", { class: "pp-note" }, "照順序找，開盤符合條件的前 2 檔才做（共 " + N.count.trade + " 檔符合）；開盤價進場，碰到停損就出場，沒碰到就在 13:20 前平倉。"));
-      } else plan.appendChild(h("p", { class: "pp-note" }, "沒有符合條件的股票，這天不交易。"));
+      if (N.trade.length && v2) {
+        plan.appendChild(h("ol", { class: "pp-list" }, N.trade.map(paperRow)));
+        plan.appendChild(h("p", { class: "pp-note" }, "開盤前掛單、不追價：盤中碰到才成交，13:20 前沒碰到就不做；開盤就已經過了停損的也不做。成交後碰停損全部出場；碰第一個目標出一半，剩下的停損移到成交價；碰第二個目標全部出完；都沒碰到就 13:20 出場。" +
+          (N.count.trade > N.trade.length ? "共 " + N.count.trade + " 檔符合，照量比掛前 " + N.trade.length + " 檔。" : "")));
+        if (N.alt && N.alt.length) plan.appendChild(h("p", { class: "pp-watch" }, "也符合但沒掛單：" + N.alt.map(function (x) { return x.name + " " + x.code; }).join("、") + "。"));
+      } else if (N.trade.length) plan.appendChild(h("p", { class: "pp-note" }, "這份計畫是第 1 版規則（開盤價進場），照舊結算，成績不算進第 2 版。"));
+      else plan.appendChild(h("p", { class: "pp-note" }, "沒有符合條件的股票，這天不交易。"));
       if (N.watch.length) plan.appendChild(h("p", { class: "pp-watch" }, "降級觀察（不做）：" + N.watch.map(function (x) { return x.name + " " + x.code + (x.side === "long" ? " 多" : " 空"); }).join("、") + "。"));
+      plan.appendChild(h("p", { class: "pp-watch" }, "網站盤中不更新價格；要看即時價，用券商 App 或每檔下面的「證交所即時報價」（官方，每 5 秒更新）。"));
     } else plan.appendChild(h("p", { class: "pp-note" }, "第一份計畫會在下一次收盤後的更新產生，開盤前就固定。"));
     body.appendChild(plan);
     var res = h("div", { class: "panel pp-res" }, h("h3", null, "紙上成績" + (S.since ? "（" + md(S.since) + " 起）" : "")));
-    if (!S.n) res.appendChild(h("p", { class: "pp-note" }, "還沒有結算的交易。" + (N ? "第一筆在 " + md(N.tradeDate) + " 收盤後結算。" : "")));
+    if (!S.n) res.appendChild(h("p", { class: "pp-note" }, (S.orders ? "掛了 " + S.orders + " 次，還沒有成交。" : "還沒有結算的交易。") + (N && N.trade.length && !S.orders ? "第一筆在 " + md(N.tradeDate) + " 收盤後結算。" : "")));
     else {
       res.appendChild(h("div", { class: "pp-tiles" },
         h("div", null, h("span", null, "合計（一次一張）"), h("b", { class: dir(S.pnl) }, signed(S.pnl), h("small", null, "元"))),
-        h("div", null, h("span", null, "筆數"), h("b", null, fmt(S.n)), h("small", null, S.days + " 天")),
+        h("div", null, h("span", null, "成交／掛單"), h("b", null, fmt(S.n) + "／" + fmt(S.orders)), h("small", null, S.days + " 天")),
         h("div", null, h("span", null, "勝率"), h("b", null, fmt(S.win, 0) + "%")),
         h("div", null, h("span", null, "每筆平均"), h("b", { class: dir(S.avg) }, signed(S.avg), h("small", null, "元"))),
         h("div", null, h("span", null, "最大回落"), h("b", { class: S.maxdd < 0 ? "down" : "" }, signed(S.maxdd), h("small", null, "元")))));
@@ -1244,21 +1268,33 @@ footer a{color:var(--ink-2)}
         res.appendChild(h("div", { class: "heat-line" }, line(eq, lo - pad, hi + pad, 0),
           h("div", { class: "axis" }, h("span", null, md(X.equity[0][0])), h("span", null, md(X.equity[X.equity.length - 1][0])))));
       }
+      if (S.daily) res.appendChild(h("p", { class: "pp-watch" }, "其中 " + S.daily + " 筆抓不到 5 分鐘價格，用官方日 K 照保守算法估。"));
     }
+    if (S.v1) res.appendChild(h("p", { class: "pp-watch" }, "第 1 版規則（開盤價進場）的 " + S.v1.n + " 筆、合計 " + signed(S.v1.pnl) + " 元，不算在這裡。"));
     var rows = (X.recent || []).slice(0, 12);
     if (rows.length) res.appendChild(h("table", { class: "days pp-table" },
-      h("thead", null, h("tr", null, h("th", null, "日期"), h("th", null, "股票"), h("th", null, "進場→出場"), h("th", null, "損益（元）"))),
+      h("thead", null, h("tr", null, h("th", null, "日期"), h("th", null, "股票"), h("th", null, "過程"), h("th", null, "損益（元）"))),
       h("tbody", null, rows.map(function (t) {
+        var how = t.rule >= 2 ? paperSteps(t) + (t.src === "日K" ? "（日 K 估）" : "") + (t.ambiguous ? "（同一根 5 分 K 看不出先後，照保守算）" : "")
+          : (t.entry != null ? price(t.entry) + " → " + price(t.exit) + "（" + t.how + "，第 1 版）" : t.how);
         return h("tr", null, h("td", null, md(t.tradeDate)), h("td", null, t.name + (t.side === "long" ? " 多" : " 空")),
-          h("td", null, t.entry != null ? price(t.entry) + " → " + price(t.exit) + "（" + t.how + "）" : t.how),
+          h("td", { class: "pp-steps" }, how),
           h("td", { class: t.pnl == null ? "" : dir(t.pnl) }, t.pnl == null ? "—" : signed(t.pnl) + (t.late ? "（晚了）" : "")));
       }))));
     body.appendChild(res);
-    if (B) body.appendChild(h("div", { class: "smallbox pp-bt" }, h("h3", null, "這套規則的 12 年回測（" + B.period + "）"),
-      h("p", null, "一次一張、每天最多 2 筆：" + fmt(B.trades) + " 筆，平均每筆賠 " + fmt(Math.abs(B.avg)) + " 元，勝率 " + fmt(B.win, 0) + "%（賺的平均 +" + fmt(B.avgWin) + " 元、賠的平均 −" + fmt(Math.abs(B.avgLoss)) + " 元）。" +
-        "13 年每一年都賠，合計賠 " + fmt(Math.abs(B.total) / 1e4, 0) + " 萬元；只有 " + fmt(B.monthsUp, 0) + "% 的月份賺錢。"),
-      h("p", null, B.note), h("p", { class: "fine" }, "回測和紙上結算的限制：" + B.limits + "停損＝" + R.atr + " 個 ATR（14 天平均真實波幅）。")));
-    body.appendChild(h("p", { class: "fine" }, "紙上交易是照規則自動算出來的記錄，不是買賣建議。真的要當沖，要先有當沖資格（簽風險預告書），先賣後買的股票也有限制；當沖賠錢的速度比長期持有快很多。"));
+    if (B && B.est) body.appendChild(h("div", { class: "smallbox pp-bt" }, h("h3", null, "這套規則的 12 年回測（" + B.period + "，日 K）"),
+      h("p", null, "每天照量比掛 2 檔、一次一張：掛了 " + fmt(B.orders) + " 次，成交 " + fmt(B.filled) + " 次（" + fmt(B.fillRate, 0) + "%）。成交的有 " + fmt(B.stopPct, 0) + "% 當天碰過停損價。"),
+      h("table", { class: "days pp-bt-table" },
+        h("thead", null, h("tr", null, h("th", null, "估法"), h("th", null, "每筆平均"), h("th", null, "勝率"), h("th", null, "12 年合計"), h("th", null, "賺錢的年份"))),
+        h("tbody", null, B.est.map(function (e) {
+          return h("tr", null, h("td", null, e.name), h("td", { class: dir(e.avg) }, signed(e.avg) + " 元"), h("td", null, fmt(e.win, 0) + "%"),
+            h("td", { class: dir(e.total) }, signed(Math.round(e.total / 1e4)) + " 萬"), h("td", null, e.yearsUp));
+        }))),
+      h("p", null, B.note),
+      B.check5m ? h("p", null, "近兩個月（" + B.check5m.period + "）用 5 分鐘價格實際走一遍（不看溫度，多空各掛 2 檔）：成交 " + B.check5m.filled + " 筆，每筆平均 " + signed(B.check5m.avg) + " 元、勝率 " + B.check5m.win + "%。同樣這些單用日 K 估：保守 " + signed(B.check5m.est["保守"]) + "、中間 " + signed(B.check5m.est["中間"]) + "、樂觀 " + signed(B.check5m.est["樂觀"]) + " 元，實際結果比較靠近保守那邊。筆數還很少，這段期間大盤又是跌的，只能參考。") : null,
+      h("p", null, "只在溫度 65 以上才做多更差：中間估計每筆 " + signed(B.hot.avg) + " 元、勝率 " + fmt(B.hot.win, 0) + "%（只做多、不看溫度是 " + signed(B.longAll.avg) + " 元）。第 1 版規則（開盤價進場）每筆平均 " + signed(B.v1.avg) + " 元。"),
+      h("p", { class: "fine" }, "回測的限制：" + B.limits)));
+    body.appendChild(h("p", { class: "fine" }, "紙上交易是照規則自動算出來的記錄，不是買賣建議。損益以一張計；「出一半」是 500 股，實際做通常是兩張（各出一張），損益和最多賠都是兩倍。真的要當沖，要先有當沖資格（簽風險預告書），先賣後買的股票也有限制；當沖賠錢的速度比長期持有快很多。"));
   }
 
   // ---------- 大盤體溫 ----------
