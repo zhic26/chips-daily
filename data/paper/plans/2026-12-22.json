@@ -1,0 +1,73 @@
+{
+ "rule": 3,
+ "tradeDate": "2026-12-22",
+ "approxDate": false,
+ "basedOn": "2026-12-21",
+ "createdAt": "2026-12-21T21:46+08:00",
+ "late": false,
+ "heat": 33.9,
+ "heatLabel": "偏冷",
+ "watch": [
+  {
+   "code": "4533",
+   "name": "協易機",
+   "market": "上櫃",
+   "drop": -9.41,
+   "r5": -1.44,
+   "close": 30.8,
+   "avg": 7323,
+   "lo": 27.9,
+   "hi": 29.25,
+   "limitDown": 27.75,
+   "lot": 30800,
+   "rank": 1,
+   "focus": true
+  },
+  {
+   "code": "4526",
+   "name": "東台",
+   "market": "上市",
+   "drop": -8.72,
+   "r5": 6.7,
+   "close": 36.65,
+   "avg": 8439,
+   "lo": 33.2,
+   "hi": 34.8,
+   "limitDown": 33.0,
+   "lot": 36650,
+   "rank": 2,
+   "focus": true
+  },
+  {
+   "code": "6949",
+   "name": "沛爾*-創",
+   "market": "上市",
+   "drop": -9.86,
+   "r5": 8.97,
+   "close": 42.5,
+   "avg": 5957,
+   "lo": 38.5,
+   "hi": 40.35,
+   "limitDown": 38.25,
+   "lot": 42500,
+   "rank": 3,
+   "focus": true
+  },
+  {
+   "code": "5392",
+   "name": "能率",
+   "market": "上櫃",
+   "drop": -5.03,
+   "r5": 15.37,
+   "close": 34.9,
+   "avg": 2054,
+   "lo": 31.6,
+   "hi": 33.15,
+   "limitDown": 31.45,
+   "lot": 34900,
+   "rank": 4,
+   "focus": false
+  }
+ ],
+ "count": 4
+}
