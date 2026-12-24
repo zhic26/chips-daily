@@ -53,6 +53,7 @@ CBC_URL = "https://www.cbc.gov.tw/tw/lp-645-1-1-60.html"
 TWD_KEEP = 400  # data/meta/twd.json 留幾個交易日
 NAMES = dict({k: n for k, _, n, _, _ in SYMBOLS}, **{TWD[0]: TWD[1]})
 SPARK = 60
+TAIL = 6  # 每一格另外存最近幾天的日期和收盤，Yahoo 漏掉某一天時拿來補
 CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=6mo&interval=1d"
 FOMC_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 EVENTS = os.path.join(store.ROOT, "events.json")
@@ -98,6 +99,17 @@ def parse_chart(j, now_ts, all_day=False):
     return sorted(out.items())
 
 
+def fill_gap(series, was):
+    """Yahoo 偶爾會漏掉中間某一天（2026-12-24 早上漏了 12/22，費半 +1.7% 被算成 −2.9%）：用上次存下來的收盤補回去。
+    was：上次存的那一格（tail 是最近幾天的 [日期, 收盤]）。只補頭尾之間缺的日子，不會動到這次抓到的數字。"""
+    kept = [tuple(x) for x in was.get("tail") or []]
+    if was.get("date") and was.get("last") is not None:
+        kept.append((was["date"], was["last"]))
+    have = {d for d, _ in series}
+    lost = {d: c for d, c in kept if d not in have and series[0][0] < d < series[-1][0]}
+    return sorted(series + list(lost.items())) if lost else series
+
+
 def stats(series):
     """最新收盤、1／5／20 日漲跌（%）、相對 50 日均線（%）、1／20 日變動（點數），以及走勢小圖。"""
     v = [c for _, c in series]
@@ -113,7 +125,8 @@ def stats(series):
     return {"date": series[-1][0], "last": round(last, 4), "chg1": chg(1), "chg5": chg(5), "chg20": chg(20),
             "d1": diff(1), "d20": diff(20), "avg20": round(sum(v[-20:]) / len(v[-20:]), 4),
             "ma50": round((last / ma50 - 1) * 100, 2) if ma50 else None,
-            "spark": [round(x, 4) for x in v[-SPARK:]], "from": series[-SPARK:][0][0]}
+            "spark": [round(x, 4) for x in v[-SPARK:]], "from": series[-SPARK:][0][0],
+            "tail": [[d, round(c, 4)] for d, c in series[-TAIL:]]}
 
 
 def adr_premium(tsm, twd, tw_close):
@@ -309,8 +322,8 @@ def update(now, tw_close, fetch_json=None, taiex=None, fetch_text=None, post_jso
     old_aux = old.get("aux") or {}
     raw, older = {}, set()
 
-    def take(key, name, s, prev, source, max_age=7):
-        """檢查一條走勢再收下。prev：上次存下的最新日期（這次反而比較舊就沿用上次的）。"""
+    def take(key, name, s, prev, source, max_age=7, was=None):
+        """檢查一條走勢再收下。prev：上次存下的最新日期（這次反而比較舊就沿用上次的）；was：上次那一格，拿來補中間漏掉的日子。"""
         if len(s) < 25:
             raise DataError(f"{name}只有 {len(s)} 天資料，{source}的回應可能改了")
         if (now.date() - dt.date.fromisoformat(s[-1][0])).days > max_age:
@@ -319,14 +332,15 @@ def update(now, tw_close, fetch_json=None, taiex=None, fetch_text=None, post_jso
             # Yahoo 偶爾回傳少了最後一天的資料（10/30、10/31 早上都發生過）：上次的比較新，整格沿用，ADR 溢價也不重算
             older.add(key)
         else:
-            raw[key] = s
+            raw[key] = fill_gap(s, was or {})
 
     for key, sym, name, _, (lo, hi) in SYMBOLS:
         try:
             s = parse_chart(fetch_json(CHART.format(urllib.parse.quote(sym))), now.timestamp(), all_day=key in ALL_DAY)
             if s and not lo <= s[-1][1] <= hi:
                 raise DataError(f"{name}最新值 {s[-1][1]} 不在合理範圍，資料可能有問題")
-            take(key, name, s, old_aux.get(key) if key in HIDDEN else (old_tiles.get(key) or {}).get("date"), "Yahoo ")
+            take(key, name, s, old_aux.get(key) if key in HIDDEN else (old_tiles.get(key) or {}).get("date"), "Yahoo ",
+                 was=old_tiles.get(key))
         except FetchError as e:
             print(f"  {name}下載失敗：{e}")
         except DataError as e:
@@ -336,7 +350,7 @@ def update(now, tw_close, fetch_json=None, taiex=None, fetch_text=None, post_jso
         was = old_tiles.get(key) or {}
         take(key, name, taipei_twd(fetch_text or (lambda u: get_text(u, retries=2))),
              was.get("date") if was.get("src") == "cbc" else None, "央行網頁",  # 改版前存的是 Yahoo 的數字，不拿來比新舊
-             max_age=16)  # 農曆年台北外匯市場最長休 11～12 天
+             max_age=16, was=was if was.get("src") == "cbc" else None)  # 農曆年台北外匯市場最長休 11～12 天
     except FetchError as e:
         print(f"  {name}下載失敗：{e}")
     except DataError as e:

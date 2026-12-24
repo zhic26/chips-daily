@@ -355,6 +355,30 @@ class Update(unittest.TestCase):
         self.assertEqual(m["aux"], {"usdtwd": "2026-11-12"})
         self.assertEqual((m["tiles"]["twd"]["date"], m["tiles"]["twd"]["last"]), ("2026-11-12", 32.889))
 
+    def test_fills_day_yahoo_dropped(self):
+        """Yahoo 漏掉前一個交易日（2026-12-24 早上的狀況）：用上次存的收盤補，單日漲跌才不會跨兩天算。"""
+        now = dt.datetime(2026, 10, 25, 22, 0, tzinfo=TPE)
+        closes = {"2026-10-22": 1465.0, "2026-10-21": 1480.0}
+        full, _ = M.update(now, closes, fetch_json=self.fetch, fetch_text=self.text, post_json=self.nonet)
+        days = [d for d, _ in full["tiles"]["sox"]["tail"]]
+        self.assertEqual((len(days), days[-1]), (M.TAIL, "2026-10-23"))
+
+        def holed(url):
+            j = json.loads(json.dumps(self.fetch(url)))
+            q = j["chart"]["result"][0]["indicators"]["quote"][0]
+            q["close"][-2] = None
+            return j
+        m, _ = M.update(now + dt.timedelta(hours=1), closes, fetch_json=holed, fetch_text=self.text, post_json=self.nonet)
+        for k in ("sox", "tsm", "tnx"):
+            self.assertEqual(m["tiles"][k], full["tiles"][k])
+        self.assertEqual(m["adr"], full["adr"])
+
+    def test_fill_gap_only_between(self):
+        s = [("2026-12-21", 3.0), ("2026-12-23", 5.0)]
+        was = {"date": "2026-12-22", "last": 4.0, "tail": [["2026-12-18", 1.0], ["2026-12-21", 9.0], ["2026-12-24", 7.0]]}
+        self.assertEqual(M.fill_gap(s, was), [("2026-12-21", 3.0), ("2026-12-22", 4.0), ("2026-12-23", 5.0)])
+        self.assertIs(M.fill_gap(s, {}), s)
+
     def test_never_goes_back(self):
         """Yahoo 有時回傳少了最後一天的資料：不能拿比較舊的蓋掉已經有的，ADR 溢價也要沿用。"""
         now = dt.datetime(2026, 10, 25, 22, 0, tzinfo=TPE)
