@@ -37,6 +37,7 @@ SYMBOLS = [
     ("tnx", "^TNX", "美國 10 年期公債殖利率", "%", (0.1, 20)),
     ("dxy", "DX-Y.NYB", "美元指數", "", (60, 160)),
     ("usdtwd", "TWD=X", "新台幣國際報價", "元", (20, 45)),
+    ("jpy", "JPY=X", "日圓匯率", "日圓", (50, 400)),
     ("wti", "CL=F", "西德州原油", "美元", (-50, 400)),
     ("gold", "GC=F", "黃金", "美元", (300, 20000)),
 ]
@@ -44,7 +45,7 @@ HIDDEN = {"usdtwd"}  # 只用來算 ADR 溢價，網頁上不顯示
 # 幾乎 24 小時交易的代號：Yahoo 的日線照交易所當地的日曆天切（到午夜才算走完），
 # 但美國白天的交易在紐約下午 5 點就結束了，所以過了那個時間就採用當天那一根。
 # 不這樣做的話，台北早上更新時這幾格會停在前一天（2026/11/11 早上黃金還顯示 CPI 公布前的數字）。
-ALL_DAY = {"dxy", "usdtwd", "wti", "gold"}
+ALL_DAY = {"dxy", "usdtwd", "jpy", "wti", "gold"}
 NY = ZoneInfo("America/New_York")
 DAY_END_HOUR = 17
 # 新台幣（台北收盤）：key, 名稱, 單位, 合理範圍；一頁 60 筆、最新的在前面
@@ -59,6 +60,9 @@ FOMC_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 EVENTS = os.path.join(store.ROOT, "events.json")
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 ADR_RATIO = 5  # 1 股台積電 ADR = 5 股台股
+# 日圓急升：美元兌日圓 20 個交易日跌超過這個百分比。借日圓買股票的人會賣股還錢（2024/8/5）。
+# 1997-07～2026-12 有 18 次，同一段時間加權指數跌 11 次、平均 −3.5%（平常 +0.6%）；之後 20 天漲跌各半，只描述現況，不是預警
+YEN_FAST = 6
 
 
 # ---------------- 解析 ----------------
@@ -270,6 +274,9 @@ def read(t, adr):
         parts.append(f"新台幣近 20 日{'貶值' if tw['chg20'] > 0 else '升值'} {abs(tw['chg20']):.1f}%（台北收盤 1 美元兌 {tw['last']:.3f} 元）")
     if parts:
         s.append("；".join(parts) + "。")
+    y = t.get("jpy")
+    if y and y.get("chg20") is not None and y["chg20"] <= -YEN_FAST:
+        s.append(f"日圓近 20 個交易日升 {abs(y['chg20']):.1f}%（1 美元兌 {y['last']:.1f} 日圓），超過 {YEN_FAST}%，算急升。")
     for k, nm in (("wti", "原油"), ("gold", "黃金")):
         x = t.get(k)
         if x and x.get("chg5") is not None and abs(x["chg5"]) >= 5:
@@ -361,6 +368,8 @@ def update(now, tw_close, fetch_json=None, taiex=None, fetch_text=None, post_jso
             tiles[key] = dict(stats(raw[key]), name=name, unit=unit)
             if key == TWD[0]:
                 tiles[key]["src"] = "cbc"
+            if key == "jpy":  # 今天要跌到這個價位以下，20 日的升幅才會超過 YEN_FAST
+                tiles[key]["fastLine"] = round(raw[key][-21][1] * (1 - YEN_FAST / 100), 2)
         elif key in older:
             tiles[key] = old_tiles[key]
         elif key in old_tiles:

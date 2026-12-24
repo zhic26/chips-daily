@@ -108,7 +108,7 @@ class AllDay(unittest.TestCase):
     def test_stock_indices_unchanged(self):
         reg = chart("SOX")["chart"]["result"][0]["meta"]["currentTradingPeriod"]["regular"]
         self.assertEqual(M.parse_chart(chart("SOX"), reg["start"] + 3600)[-1][0], "2026-10-22")
-        self.assertEqual(M.ALL_DAY, {"dxy", "usdtwd", "wti", "gold"})
+        self.assertEqual(M.ALL_DAY, {"dxy", "usdtwd", "jpy", "wti", "gold"})
         self.assertFalse(M.ALL_DAY & {"sox", "ixic", "spx", "tsm", "vix", "tnx"})
 
 
@@ -372,6 +372,30 @@ class Update(unittest.TestCase):
         for k in ("sox", "tsm", "tnx"):
             self.assertEqual(m["tiles"][k], full["tiles"][k])
         self.assertEqual(m["adr"], full["adr"])
+
+    def test_yen(self):
+        """日圓：存下急升線（20 個交易日前 × 0.94）；20 日升超過 6% 才會多寫一句。樣本用新台幣的走勢乘 5。"""
+        now = dt.datetime(2026, 10, 25, 22, 0, tzinfo=TPE)
+
+        def yen(drop):
+            def fetch(url):
+                if "/chart/JPY%3DX?" not in url:
+                    return self.fetch(url)
+                j = chart("TWD_X")
+                q = j["chart"]["result"][0]["indicators"]["quote"][0]
+                q["close"] = [c and c * 5 for c in q["close"]]
+                q["close"][-3:] = [c and c * (1 - drop) for c in q["close"][-3:]]
+                return j
+            m, _ = M.update(now, {}, fetch_json=fetch, fetch_text=self.text, post_json=self.nonet)
+            return m
+        t = yen(0)["tiles"]["jpy"]
+        self.assertEqual((t["name"], t["date"], len(t["spark"])), ("日圓匯率", "2026-10-23", M.SPARK))
+        self.assertAlmostEqual(t["fastLine"], t["spark"][-21] * 0.94, places=1)
+        self.assertGreater(t["last"], t["fastLine"])
+        self.assertNotIn("急升", "".join(yen(0)["read"]))
+        m = yen(0.1)
+        self.assertLess(m["tiles"]["jpy"]["last"], m["tiles"]["jpy"]["fastLine"])
+        self.assertIn("算急升", "".join(m["read"]))
 
     def test_fill_gap_only_between(self):
         s = [("2026-12-21", 3.0), ("2026-12-23", 5.0)]
