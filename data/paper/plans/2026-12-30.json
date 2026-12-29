@@ -1,0 +1,58 @@
+{
+ "rule": 3,
+ "tradeDate": "2026-12-30",
+ "approxDate": false,
+ "basedOn": "2026-12-29",
+ "createdAt": "2026-12-29T21:45+08:00",
+ "late": false,
+ "heat": 29.9,
+ "heatLabel": "偏冷",
+ "watch": [
+  {
+   "code": "3564",
+   "name": "其陽",
+   "market": "上櫃",
+   "drop": -6.65,
+   "r5": -13.59,
+   "close": 60.4,
+   "avg": 3137,
+   "lo": 54.7,
+   "hi": 57.3,
+   "limitDown": 54.4,
+   "lot": 60400,
+   "rank": 1,
+   "focus": true
+  },
+  {
+   "code": "1795",
+   "name": "美時",
+   "market": "上市",
+   "drop": -5.36,
+   "r5": -7.56,
+   "close": 159,
+   "avg": 4714,
+   "lo": 144.0,
+   "hi": 151.0,
+   "limitDown": 143.5,
+   "lot": 159000,
+   "rank": 2,
+   "focus": true
+  },
+  {
+   "code": "4147",
+   "name": "中裕",
+   "market": "上櫃",
+   "drop": -9.94,
+   "r5": -4.41,
+   "close": 60.7,
+   "avg": 2450,
+   "lo": 55.0,
+   "hi": 57.6,
+   "limitDown": 54.7,
+   "lot": 60700,
+   "rank": 3,
+   "focus": true
+  }
+ ],
+ "count": 3
+}
